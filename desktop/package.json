@@ -1,0 +1,42 @@
+{
+  "name": "kasirku-desktop",
+  "productName": "Kasirku",
+  "version": "1.0.0",
+  "description": "Kasirku Desktop: aplikasi kasir offline untuk Windows",
+  "author": "Kasirku",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/unit.js",
+    "dist": "electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "id.kasirku.desktop",
+    "productName": "Kasirku",
+    "copyright": "Kasirku",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "lib/**", "app/**", "build/icon.png", "package.json"],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Kasirku",
+      "artifactName": "Kasirku-Setup-${version}.exe",
+      "installerIcon": "build/icon.ico",
+      "uninstallDisplayName": "Kasirku",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": { "artifactName": "Kasirku-Portable-${version}.exe" }
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  }
+}
