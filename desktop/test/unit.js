@@ -1,0 +1,20 @@
+'use strict';
+const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');
+const {rawPrint,PS_SCRIPT}=require('../lib/rawprint'),{saveBackup,KEEP}=require('../lib/backupdir');
+(async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ku-'));let call=null;
+  const fake=(cmd,args,o,cb)=>{call={cmd,args,data:fs.readFileSync(args[args.length-1])};cb(null,'','');};
+  await rawPrint('XP-58',[27,64,65],{platform:'win32',execFile:(c,a,o,cb)=>{call={cmd:c,args:a,data:fs.readFileSync(a[a.indexOf('-Path')+1])};cb(null,'','');},dir});
+  assert.strictEqual(call.cmd,'powershell.exe');assert.ok(call.args.includes('-Printer')&&call.args.includes('XP-58'));assert.deepStrictEqual([...call.data],[27,64,65]);
+  assert.ok(fs.readFileSync(path.join(dir,'kasirku-rawprint.ps1'),'utf8').includes('WritePrinter'));
+  assert.ok(PS_SCRIPT.includes('"RAW"'));
+  await rawPrint('Lab',[1],{platform:'linux',execFile:fake,dir});assert.strictEqual(call.cmd,'lp');assert.deepStrictEqual(call.args.slice(0,3),['-d','Lab','-o']);
+  await assert.rejects(rawPrint('a\nb',[1],{execFile:fake,dir}),/tidak valid/);
+  await assert.rejects(rawPrint('x',[],{execFile:fake,dir}),/Tidak ada data/);
+  await assert.rejects(rawPrint('x',[1],{platform:'win32',execFile:(c,a,o,cb)=>cb(new Error('x'),'','Printer tidak bisa dibuka'),dir}),/tidak bisa dibuka/);
+  assert.deepStrictEqual(fs.readdirSync(dir).filter(n=>n.endsWith('.bin')),[],'berkas sementara dibersihkan');
+  for(let i=1;i<=20;i++)saveBackup(dir,'kasirku-2026-11-'+String(i).padStart(2,'0')+'.json','{}');
+  const left=fs.readdirSync(path.join(dir,'Kasirku'));assert.strictEqual(left.length,KEEP);assert.ok(!left.includes('kasirku-2026-11-01.json')&&left.includes('kasirku-2026-11-20.json'));
+  assert.throws(()=>saveBackup(dir,'../x.json','{}'),/tidak valid/);
+  console.log('unit ok');
+})().catch(e=>{console.error(e);process.exit(1);});

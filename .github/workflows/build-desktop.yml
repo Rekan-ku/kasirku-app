@@ -1,0 +1,35 @@
+name: build-desktop
+on:
+  workflow_dispatch:
+  push:
+    paths: ['desktop/**', '.github/workflows/build-desktop.yml']
+permissions:
+  contents: write
+jobs:
+  win:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Pasang dependensi
+        run: npm install --no-audit --no-fund
+      - name: Uji unit
+        run: npm test
+      - name: Bangun installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --publish never
+      - name: Daftar hasil
+        run: ls -la dist
+      - name: Terbitkan release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="desktop-${{ github.run_number }}"
+          gh release create "$TAG" dist/Kasirku-Setup-*.exe dist/Kasirku-Portable-*.exe --repo "${{ github.repository }}" --title "Kasirku Desktop ($TAG)" --notes "Installer Windows (x64). Belum bertanda tangan digital."

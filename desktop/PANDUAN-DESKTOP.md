@@ -1,0 +1,53 @@
+# Kasirku Desktop (Windows)
+
+Aplikasi kasir offline untuk komputer/laptop Windows. Data tersimpan di komputer, tidak perlu internet atau server.
+
+## 1. Pasang
+1. Unduh **Kasirku-Setup-1.0.0.exe** (installer) atau **Kasirku-Portable-1.0.0.exe** (langsung jalan tanpa pasang).
+2. Windows SmartScreen mungkin memperingatkan karena aplikasi belum bertanda tangan digital: klik **Informasi lebih lanjut > Tetap jalankan**.
+3. Buka Kasirku, buat akun pemilik. Masa percobaan 7 hari; sesudahnya masukkan kunci lisensi `KSR1-...` dari generator lisensi.
+
+Data berada di `%APPDATA%\Kasirku`. Mencopot aplikasi tidak menghapus data. Cadangan harian otomatis: `Dokumen\Kasirku` (14 hari terakhir).
+
+## 2. Menyambungkan printer (Pengaturan > Printer struk)
+Ada tiga jenis sambungan:
+
+| Jenis | Kapan dipakai |
+|---|---|
+| **Printer Windows (USB / driver)** | Disarankan. Printer sudah terpasang di Windows (driver Xprinter). Struk dikirim RAW langsung, tanpa dialog. |
+| **Port serial / COM** | Kabel USB-serial, RS-232, atau printer **Bluetooth** yang sudah dipasangkan di Windows (muncul sebagai port COM). Atur *baud* (Xprinter umumnya 9600). |
+| **USB langsung (WebUSB)** | Tanpa driver Windows; printer harus memakai driver WinUSB (mis. lewat Zadig). Untuk kasus khusus. |
+
+### Xprinter XP-58IIZ lewat USB
+1. Pasang driver Xprinter, colok kabel USB, nyalakan printer. Cek di *Printers & scanners* Windows.
+2. Di Kasirku pilih **Printer Windows**, tekan **Pilih printer**, pilih XP-58, lalu **Tes cetak**.
+3. Pilih lebar kertas 58 mm (32 karakter).
+
+### Lewat Bluetooth (sebagai COM)
+1. Pasangkan XP-58IIZ di *Pengaturan Windows > Bluetooth* (PIN 0000 atau 1234).
+2. Di *Pengaturan Bluetooth lainnya > Port COM*, pastikan ada port **Keluar (Outgoing)**.
+3. Di Kasirku pilih **Port serial / COM**, atur baud 9600, tekan **Pilih printer**, pilih COM tersebut.
+
+Jika pencetakan langsung gagal, aplikasi membuka dialog cetak Windows biasa sebagai cadangan.
+
+## 3. Ekspor dan impor selektif (Pengaturan > Ekspor dan impor selektif)
+**Ekspor data pilihan**
+- Centang jenis data: *Stok & produk*, *Transaksi*, atau keduanya.
+- Cari, filter tanggal (transaksi), lalu centang item tertentu. Hasilnya satu file `.json`.
+- **Unduh cadangan** (tombol lama) tetap untuk cadangan seluruh database termasuk akun dan pengaturan.
+
+**Impor data**
+1. Pilih file `.json` Kasirku (cadangan lengkap atau hasil ekspor selektif).
+2. Centang item yang ingin dimasukkan. Label *Baru* / *Sudah ada* membantu memilih.
+3. Pilih mode:
+   - **Tambahkan**: hanya item baru; yang sudah ada tidak diubah.
+   - **Timpa yang sudah ada**: yang sudah ada diperbarui sesuai file, yang baru ditambahkan.
+   - **Ganti semua**: data lama jenis itu dihapus lalu diisi hanya dengan item yang dicentang (perlu konfirmasi dua kali).
+4. Produk dicocokkan lewat ID, lalu SKU, lalu nama. Transaksi lewat ID. Impor transaksi tidak mengubah stok.
+5. Sebelum impor, salinan pengaman otomatis disimpan.
+
+## 4. Membangun sendiri
+`npm install` lalu `npm start` untuk menjalankan, `npm run dist` untuk membuat installer (di Windows). Workflow GitHub Actions `build-desktop.yml` membuat installer otomatis dan menerbitkannya di Releases.
+
+## Catatan jujur
+Alur cetak, port serial dan USB diuji dengan perangkat tiruan dan Electron asli di Linux. Cetak RAW lewat driver Windows, port COM dan USB sungguhan belum diuji dengan XP-58IIZ asli. Lakukan tes cetak dulu sebelum dipakai di toko.
