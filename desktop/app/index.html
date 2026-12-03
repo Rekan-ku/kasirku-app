@@ -1423,8 +1423,8 @@ const BT=(()=>{
   const desk=()=>window.KasirDesktop||null;
   const DK_KINDS=['win','serial','usb'];
   const mode0=()=>nat()?'native':(webBt()?'web':'');
-  const kinds=()=>{if(!desk())return [];const k=['win'];if(navigator.serial)k.push('serial');if(navigator.usb)k.push('usb');return k;};
-  const mode=()=>{if(desk()){if(kinds().indexOf(cfg.kind)<0)cfg.kind='win';return cfg.kind;}return mode0();};
+  const kinds=()=>{if(!desk())return [];const k=['win'];if(navigator.serial)k.push('serial');if(navigator.usb)k.push('usb');if(webBt())k.push('bt');return k;};
+  const mode=()=>{if(desk()){if(kinds().indexOf(cfg.kind)<0)cfg.kind='win';return cfg.kind==='bt'?'web':cfg.kind;}return mode0();};
   const nu=u=>{u=String(u).toLowerCase();return u.length===4?'0000'+u+B:u.length===8?u+B:u;};
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const withTimeout=(p,ms,msg)=>{let t;return Promise.race([p,new Promise((_,no)=>{t=setTimeout(()=>no(new Error(msg)),ms);})]).finally(()=>clearTimeout(t));};
@@ -1566,7 +1566,7 @@ const BT=(()=>{
   const setKind=k=>{
     if(kinds().indexOf(k)<0)return;
     cfg.devs=cfg.devs||{};cfg.devs[cfg.kind]={id:cfg.id,name:cfg.name,baud:cfg.baud,vid:cfg.vid,pid:cfg.pid};
-    const n=cfg.devs[k]||{};dkRelease().catch(()=>{});
+    const n=cfg.devs[k]||{};dkRelease().catch(()=>{});if(k!=='bt')webClose();
     cfg.kind=k;cfg.id=n.id||'';cfg.name=n.name||'';cfg.baud=n.baud||9600;cfg.vid=n.vid||0;cfg.pid=n.pid||0;save();
   };
   const label=()=>{const m=mode();return m==='win'?'printer Windows':m==='serial'?'port serial':m==='usb'?'printer USB':'printer Bluetooth';};
@@ -1657,7 +1657,7 @@ const BT=(()=>{
   }
   const cancelled=e=>!!e&&(e.name==='NotFoundError'||/cancel|dismiss/i.test(String(e.message||e)));
   return {
-    mode,kinds,label,setKind,desktop:()=>!!desk(),supported:()=>!!mode(),cfg:()=>cfg,diag:()=>diag,connected:()=>sess.connected,
+    mode,kind:()=>desk()?(kinds().indexOf(cfg.kind)<0?'win':cfg.kind):mode(),kinds,label,setKind,desktop:()=>!!desk(),supported:()=>!!mode(),cfg:()=>cfg,diag:()=>diag,connected:()=>sess.connected,
     direct:()=>!!mode()&&cfg.on,
     set(k,v){cfg[k]=v;save();},
     pair:pick,cancelled,
@@ -2554,6 +2554,11 @@ function dkDevices(p){
     note='Printer USB-serial, kabel RS-232, atau printer Bluetooth yang sudah dipasangkan di Windows akan muncul di sini sebagai COM. Atur kecepatan (baud) di Pengaturan sebelum memilih; bawaan Xprinter biasanya 9600.';
     empty='Tidak ada port serial. Colok kabel printer, atau pasangkan printer Bluetooth di Pengaturan Windows lebih dulu (akan muncul sebagai port COM keluar). Daftar ini diperbarui otomatis.';
     items=p.list.map(x=>({id:String(x.portId),label:x.displayName||x.portName||'Port serial',sub:(x.portName||'')+(x.vendorId?' · USB '+h(x.vendorId)+':'+h(x.productId):' · COM / Bluetooth')}));
+  }else if(p.kind==='bt'){
+    title='Pilih printer Bluetooth';
+    note='Menampilkan perangkat Bluetooth di sekitar. Nyalakan printer dan dekatkan ke komputer.';
+    empty='Belum ada perangkat. Pastikan printer menyala dan Bluetooth komputer aktif. Daftar diperbarui otomatis.';
+    items=p.list.map(x=>({id:String(x.deviceId),label:x.deviceName||'Perangkat tanpa nama',sub:String(x.deviceId).slice(0,24)}));
   }else{
     title='Pilih perangkat USB';
     note='Hanya printer yang memakai driver WinUSB (mis. lewat Zadig) bisa dipakai langsung. Jika printer sudah punya driver Windows, pakai sambungan "Printer Windows".';
@@ -2564,9 +2569,10 @@ function dkDevices(p){
   dkChoose({kind:p.kind,title,note,empty,items}).catch(()=>{});
 }
 function dkPanel(){
-  const c=BT.cfg(),k=BT.mode(),yn=(v)=>'<option value="1"'+(v?' selected':'')+'>Ya</option><option value="0"'+(v?'':' selected')+'>Tidak</option>';
+  const c=BT.cfg(),k=BT.kind(),yn=(v)=>'<option value="1"'+(v?' selected':'')+'>Ya</option><option value="0"'+(v?'':' selected')+'>Tidak</option>';
   const kd={win:['Printer Windows (USB / driver)','Disarankan. Memakai printer yang sudah terpasang di Windows (driver Xprinter). Struk dikirim langsung tanpa dialog.'],
     serial:['Port serial / COM','Kabel USB-serial, RS-232, atau printer Bluetooth yang sudah dipasangkan di Windows (muncul sebagai port COM).'],
+    bt:['Bluetooth (BLE langsung)','Printer Bluetooth Low Energy tanpa kabel. Nyalakan printer dan Bluetooth komputer, lalu pilih printer dari daftar. Jika printer tidak muncul (model Bluetooth klasik), pasangkan dulu di Windows dan pakai "Port serial / COM".'],
     usb:['USB langsung (WebUSB)','Tanpa driver Windows: printer harus memakai driver WinUSB (mis. lewat Zadig). Cocok untuk Linux dan macOS.']};
   let h='<div class="panel form"><h2>Printer struk</h2>';
   h+='<div class="fgrid"><label class="f">Sambungan printer<select class="inp" data-bt="kind" data-t="s">'+BT.kinds().map(x=>'<option value="'+x+'"'+(x===k?' selected':'')+'>'+kd[x][0]+'</option>').join('')+'</select></label>';

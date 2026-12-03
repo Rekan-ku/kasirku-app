@@ -1,7 +1,7 @@
 {
   "name": "kasirku-desktop",
   "productName": "Kasirku",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Kasirku Desktop: aplikasi kasir offline untuk Windows",
   "author": "Kasirku",
   "main": "main.js",

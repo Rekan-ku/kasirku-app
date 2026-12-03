@@ -12,6 +12,7 @@ const APP_DIR=path.join(__dirname,'app');
 const TEST=!!process.env.KASIRKU_TEST;
 if(process.env.KASIRKU_USER_DATA)app.setPath('userData',process.env.KASIRKU_USER_DATA);
 
+app.commandLine.appendSwitch('enable-web-bluetooth');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 
 if(!TEST&&!app.requestSingleInstanceLock()){app.quit();}
@@ -36,7 +37,7 @@ function serve(request){
 }
 
 /* ---- pemilih port serial / USB: daftar dikirim ke aplikasi, pilihan dikembalikan lewat IPC ---- */
-const picks={serial:null,usb:null};
+const picks={serial:null,usb:null,bt:null};
 function startPick(kind,wc,list,cb){
   if(picks[kind])picks[kind].cb('');
   const rec={cb:id=>{if(rec.done)return;rec.done=true;clearTimeout(rec.timer);picks[kind]=null;try{cb(id);}catch(e){}},list:list.slice(),done:false};
@@ -47,12 +48,12 @@ function startPick(kind,wc,list,cb){
 function wireDevices(ses){
   ses.setPermissionCheckHandler((wc,perm,origin)=>{
     if(!origin||origin.indexOf(ORIGIN)!==0)return false;
-    return ['serial','usb','clipboard-sanitized-write','fullscreen'].indexOf(perm)>=0;
+    return ['serial','usb','bluetooth','clipboard-sanitized-write','fullscreen'].indexOf(perm)>=0;
   });
   ses.setPermissionRequestHandler((wc,perm,cb,det)=>{
     const o=det&&det.requestingUrl||'';cb(o.indexOf(ORIGIN)===0&&['clipboard-sanitized-write','fullscreen'].indexOf(perm)>=0);
   });
-  ses.setDevicePermissionHandler(d=>!!d.origin&&d.origin.indexOf(ORIGIN)===0&&(d.deviceType==='serial'||d.deviceType==='usb'));
+  ses.setDevicePermissionHandler(d=>!!d.origin&&d.origin.indexOf(ORIGIN)===0&&(d.deviceType==='serial'||d.deviceType==='usb'||d.deviceType==='bluetooth'));
   ses.on('select-serial-port',(ev,list,wc,cb)=>{ev.preventDefault();startPick('serial',wc,list,cb);});
   ses.on('serial-port-added',(ev,port,wc)=>{const r=picks.serial;if(r){r.list.push(port);(wc||win.webContents).send('kasir:devices',{kind:'serial',list:r.list});}});
   ses.on('serial-port-removed',(ev,port,wc)=>{const r=picks.serial;if(r){r.list=r.list.filter(x=>x.portId!==port.portId);(wc||win.webContents).send('kasir:devices',{kind:'serial',list:r.list});}});
@@ -61,7 +62,7 @@ function wireDevices(ses){
   ses.on('usb-device-removed',(ev,dev)=>{const r=picks.usb;if(r){r.list=r.list.filter(x=>x.deviceId!==dev.deviceId);win.webContents.send('kasir:devices',{kind:'usb',list:r.list});}});
 }
 ipcMain.on('kasir:device-choose',(e,m)=>{
-  if(!m||(m.kind!=='serial'&&m.kind!=='usb'))return;
+  if(!m||(m.kind!=='serial'&&m.kind!=='usb'&&m.kind!=='bt'))return;
   const r=picks[m.kind];if(r)r.cb(String(m.id||''));
 });
 
@@ -110,6 +111,16 @@ function createWindow(){
   win.on('close',saveState);
   win.webContents.setWindowOpenHandler(({url})=>{if(/^https:\/\//.test(url))shell.openExternal(url);return {action:'deny'};});
   win.webContents.on('will-navigate',(e,url)=>{if(url.indexOf(ORIGIN)!==0){e.preventDefault();if(/^https:\/\//.test(url))shell.openExternal(url);}});
+  /* Bluetooth BLE: Chromium memanggil event ini berulang kali dengan daftar yang diperbarui */
+  win.webContents.on('select-bluetooth-device',(ev,list,cb)=>{
+    ev.preventDefault();
+    let r=picks.bt;
+    if(r&&!r.done){r.native=cb;r.list=list.slice();win.webContents.send('kasir:devices',{kind:'bt',list:r.list});return;}
+    r={done:false,list:list.slice(),native:cb,timer:null};
+    r.cb=id=>{if(r.done)return;r.done=true;clearTimeout(r.timer);picks.bt=null;try{r.native(id);}catch(e){}};
+    r.timer=setTimeout(()=>r.cb(''),180000);
+    picks.bt=r;win.webContents.send('kasir:devices',{kind:'bt',list:r.list});
+  });
   win.loadURL(ORIGIN+'/');
   return win;
 }
