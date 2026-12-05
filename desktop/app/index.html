@@ -257,6 +257,15 @@ label.btn{display:inline-flex;align-items:center;justify-content:center}
 .sel-modes label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}.sel-modes span{display:flex;flex-direction:column;gap:2px}
 .sel-res{width:100%;border-collapse:collapse}.sel-res th,.sel-res td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}.sel-res th:first-child,.sel-res td:first-child{text-align:left;font-weight:600}
 .sel-res th{font-size:12px;color:var(--ink-2);font-weight:600}
+
+.arc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.arc-stats>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.arc-stats small{color:var(--ink-2);font-size:12px}.arc-stats b{font-family:var(--f-mono);font-size:15px}
+.arc-pre{min-height:20px}.arc-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:12px}
+.arc-row{border-bottom:1px solid var(--line)}.arc-row:last-child{border-bottom:0}.arc-row>.sel-row{width:100%;border:0;background:transparent;text-align:left;font:inherit;color:inherit;border-bottom:0}
+.arc-row.on{background:var(--surface-2)}
+.arc-det{padding:4px 14px 12px 42px;display:flex;flex-direction:column;gap:4px;font-size:13.5px}.arc-det>div{display:flex;justify-content:space-between;gap:12px}
+.arc-det .arc-tot{font-weight:700;border-top:1px dashed var(--line);padding-top:4px;margin-top:2px}
 </style>
 <style id="receipt-css">
 .receipt{font:12px/1.4 'IBM Plex Mono',ui-monospace,Menlo,Consolas,'Courier New',monospace;width:var(--paper,58mm);max-width:100%;background:#fff;color:#111;padding:4mm 3mm;margin:0 auto}
@@ -354,7 +363,7 @@ async function scanSales(from,fn){
   });
 }
 
-let DB=null, stale=false, memOnly=false, pendingSales=[], pendingClear=false;
+let DB=null, stale=false, memOnly=false, pendingSales=[], pendingClear=false, pendingDel=[];
 const bc=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('kasirku-db'):null;
 if(bc)bc.onmessage=()=>{stale=true;};
 const coreOf=()=>({products:DB.products,settings:DB.settings,users:DB.users,sessions:DB.sessions,meta:DB.meta});
@@ -395,13 +404,14 @@ async function load(){
   if(!core&&!memOnly){try{await kvPut('core',coreOf());}catch(e){memOnly=true;window.__memOnly=true;}}
 }
 async function commit(){
-  const puts=pendingSales,clear=pendingClear;pendingSales=[];pendingClear=false;
+  const puts=pendingSales,clear=pendingClear,dels=pendingDel;pendingSales=[];pendingClear=false;pendingDel=[];
   try{
     const db=await open();
     const t=db.transaction(['kv','sales'],'readwrite');
     t.objectStore('kv').put(coreOf(),'core');
     const st=t.objectStore('sales');
     if(clear)st.clear();
+    dels.forEach(id=>st.delete(id));
     puts.forEach(x=>st.put(x));
     await txDone(t);memOnly=false;
   }catch(e){memOnly=true;}
@@ -418,7 +428,7 @@ function write(fn,bump){
   return locked(async()=>{
     await fresh();
     try{const out=await fn();if(bump!==false)DB.meta.rev++;await commit();return out;}
-    catch(e){pendingSales=[];pendingClear=false;if(!memOnly)await load();throw e;}
+    catch(e){pendingSales=[];pendingClear=false;pendingDel=[];if(!memOnly)await load();throw e;}
   });
 }
 
@@ -743,6 +753,84 @@ async function importData(b){
   return res;
 }
 
+/* ---------- arsip dan purge transaksi ----------
+   Arsip = file berisi transaksi lama. Purge = hapus transaksi itu dari database aktif.
+   Arsip yang dimuat kembali disimpan terpisah (kv 'arc:<id>') dan TIDAK digabung dengan transaksi aktif. */
+const ARC_IDX='arcindex';
+async function kvDel(k){const db=await open();const t=db.transaction('kv','readwrite');t.objectStore('kv').delete(k);return txDone(t);}
+function idsHash(ids){
+  const s=ids.slice().sort().join('|');let h1=0xdeadbeef,h2=0x41c6ce57;
+  for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677);}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (4294967296*(2097151&h2)+(h1>>>0)).toString(16)+'-'+ids.length;
+}
+function arcSummary(list){
+  let total=0,voids=0,first=0,last=0;
+  for(const s of list){if(s.void)voids++;else total+=s.total;if(!first||s.ts<first)first=s.ts;if(s.ts>last)last=s.ts;}
+  return {count:list.length,voidCount:voids,total,first,last,checksum:idsHash(list.map(s=>s.id))};
+}
+function arcBefore(b){
+  const t=Math.trunc(Number(b&&b.before));
+  if(!isFinite(t)||t<=0)throw new ApiError(400,'Tanggal batas tidak valid');
+  const d=new Date();d.setHours(0,0,0,0);
+  if(t>d.getTime())throw new ApiError(400,'Transaksi hari ini tidak bisa diarsipkan. Pilih tanggal hari ini atau sebelumnya.');
+  return t;
+}
+async function salesBefore(before){const out=[];await scanSales(0,s=>{if(s.ts<before)out.push(s);});return out;}
+async function archiveInfo(){
+  const db=await open();
+  const count=await rq(db.transaction('sales').objectStore('sales').count());
+  const edge=dir=>new Promise(res=>{const c=db.transaction('sales').objectStore('sales').index('ts').openCursor(null,dir);c.onsuccess=()=>res(c.result?c.result.value.ts:0);c.onerror=()=>res(0);});
+  let usage=0;try{const e=await navigator.storage.estimate();usage=e.usage||0;}catch(e){}
+  return {count,oldest:await edge('next'),newest:await edge('prev'),usage,last:DB.meta.lastArchive||null,archives:(await kvGet(ARC_IDX))||[]};
+}
+async function archivePreview(b){return arcSummary(await salesBefore(arcBefore(b)));}
+async function archiveExport(b){
+  const before=arcBefore(b);
+  if(!/^ARC-[A-Za-z0-9-]{4,40}$/.test(String(b.id||'')))throw new ApiError(400,'ID arsip tidak valid');
+  const rows=await salesBefore(before);
+  if(!rows.length)throw new ApiError(400,'Tidak ada transaksi sebelum tanggal itu');
+  const out=Object.assign({app:'kasirku',version:3,kind:'archive',archiveId:String(b.id),createdAt:ms(),before,store:DB.settings.store},arcSummary(rows),{sales:rows});
+  return new Blob([JSON.stringify(out)],{type:'application/json'});
+}
+async function archivePurge(b){
+  const before=arcBefore(b);
+  const rows=await salesBefore(before);
+  if(!rows.length)throw new ApiError(400,'Tidak ada transaksi untuk dihapus');
+  if(rows.length!==Number(b.count)||idsHash(rows.map(s=>s.id))!==String(b.checksum||''))
+    throw new ApiError(409,'Data transaksi berubah sejak arsip dibuat. Buat arsip ulang sebelum purge.');
+  await saveSafety();
+  rows.forEach(s=>pendingDel.push(s.id));
+  DB.meta.lastArchive={at:ms(),before,count:rows.length,id:String(b.id||'')};
+  return {removed:rows.length};
+}
+async function archiveLoad(b){
+  const d=b&&b.archive;
+  if(!d||d.app!=='kasirku'||d.kind!=='archive'||!/^ARC-[A-Za-z0-9-]{4,40}$/.test(String(d.archiveId||''))||!Array.isArray(d.sales))
+    throw new ApiError(400,'Ini bukan file arsip Kasirku. Untuk menggabungkan transaksi ke data aktif pakai "Impor data".');
+  if(d.sales.length>300000)throw new ApiError(400,'Arsip terlalu besar');
+  const idx=(await kvGet(ARC_IDX))||[];
+  if(idx.some(a=>a.id===d.archiveId))throw new ApiError(409,'Arsip ini sudah dimuat.');
+  const seen=new Set(),clean=[];let bad=0;
+  for(const raw of d.sales){const c=cleanImpSale(raw);if(!c||seen.has(c.id)){bad++;continue;}seen.add(c.id);if(!c.st)delete c.st;clean.push(c);}
+  if(!clean.length)throw new ApiError(400,'Arsip tidak berisi transaksi yang valid');
+  clean.sort((x,y)=>x.ts-y.ts);
+  const meta=Object.assign({id:d.archiveId,name:String(b.name||'').slice(0,120),store:String(d.store||'').slice(0,80),loadedAt:ms(),createdAt:Number(d.createdAt)||0,invalid:bad},arcSummary(clean));
+  await kvPut('arc:'+d.archiveId,clean);await kvPut(ARC_IDX,idx.concat([meta]));
+  return meta;
+}
+async function archiveSales(id){
+  const list=await kvGet('arc:'+id);if(!list)throw new ApiError(404,'Arsip tidak ditemukan');
+  return list.slice().reverse().map(s=>saleOut(s,true));
+}
+async function archiveDrop(id){
+  const idx=(await kvGet(ARC_IDX))||[];
+  if(!idx.some(a=>a.id===id))throw new ApiError(404,'Arsip tidak ditemukan');
+  await kvDel('arc:'+id);await kvPut(ARC_IDX,idx.filter(a=>a.id!==id));
+  return {ok:true};
+}
+
 /* ---------- cadangan otomatis harian (di perangkat ini) ----------
    Satu salinan per hari disimpan di IndexedDB (7 hari terakhir, dikompres bila bisa).
    Di aplikasi native, salinan juga ditulis ke Documents/Kasirku (terlihat di aplikasi Berkas). */
@@ -923,6 +1011,14 @@ async function handle(m,path,b,raw,tok,q){
       return {ok:true,products:d.products.length,sales:d.sales.length};
     });
   }
+  if(path==='/api/archive/info'&&m==='GET'){need('backup');return archiveInfo();}
+  if(path==='/api/archive/preview'&&m==='POST'){need('backup');return archivePreview(b);}
+  if(path==='/api/archive/export'&&m==='POST'){need('backup');return write(()=>archiveExport(b),false);}
+  if(path==='/api/archive/purge'&&m==='POST'){need('backup');return write(()=>archivePurge(b));}
+  if(path==='/api/archives'&&m==='GET'){need('backup');return (await kvGet(ARC_IDX))||[];}
+  if(path==='/api/archives'&&m==='POST'){need('backup');return write(()=>archiveLoad(b),false);}
+  const arm=path.match(/^\/api\/archives\/(ARC-[A-Za-z0-9-]{4,40})\/(sales|drop)$/);
+  if(arm){need('backup');if(arm[2]==='sales'&&m==='GET')return archiveSales(arm[1]);if(arm[2]==='drop'&&m==='POST')return write(()=>archiveDrop(arm[1]),false);}
   if(m==='POST'&&path==='/api/export'){need('backup');return write(()=>exportSelected(b),false);}
   if(m==='POST'&&path==='/api/import'){need('backup');return write(()=>importData(b));}
   if(m==='POST'&&path==='/api/restore'){
@@ -2066,6 +2162,7 @@ function viewSet(){
     const info='Semua data tersimpan di komputer ini dan tetap ada tanpa internet. Data tidak ikut ke komputer lain. Cadangan terakhir: '+(Store.lastBackup?fmtDate(Store.lastBackup):'belum pernah')+'. Simpan cadangan secara rutin: jika komputer rusak, hilang, atau ikon aplikasi terhapus, data hanya bisa kembali dari file cadangan. File cadangan memuat akun (kata sandi dalam bentuk hash), jadi simpan di tempat pribadi. Memulihkan dari sini mengganti produk, stok, riwayat, dan pengaturan; akun yang ada tidak berubah. Di komputer baru, pakai Pulihkan di layar pembuatan akun supaya akun ikut kembali.';
     h+='<div class="panel form"><h2>Cadangan data</h2><p class="hint" style="margin:0">'+info+'</p><div class="actions"><button class="btn" data-act="backup">Unduh cadangan</button><button class="btn" data-act="restore-pick">Pulihkan dari cadangan</button></div></div>';
     h+=selPanel();
+    h+=arcPanel();
     h+=abkPanel();
   }
   return h+'</div>';
@@ -2170,7 +2267,7 @@ function render(){
 async function onAct(act,el,ev){
   const id=el.dataset.id,v=el.dataset.v;
   switch(act){
-    case 'nav':S.view=v;S.cartOpen=false;if(v==='users')S.users=null;render();if(v==='users')loadUsers();if(v==='hist')loadReport();if(v==='set')loadAutoBak();break;
+    case 'nav':S.view=v;S.cartOpen=false;if(v==='users')S.users=null;render();if(v==='users')loadUsers();if(v==='hist')loadReport();if(v==='set'){loadAutoBak();loadArc();}break;
     case 'user-new':openUser(null);break;
     case 'user-edit':openUser(id);break;
     case 'user-pw':openUserPw(id);break;
@@ -2247,6 +2344,17 @@ async function onAct(act,el,ev){
     case 'xs-go':selGo(el);break;
     case 'dk-pick':dkResolve(id);break;
     case 'abk-open':if(window.KasirDesktop)window.KasirDesktop.openBackupDir();break;
+    case 'ar-wizard':arcWizard();break;
+    case 'ar-load':{const i=$('#arcFile');if(i)i.click();break;}
+    case 'ar-list':arcList();break;
+    case 'ar-preset':{const d=new Date();d.setMonth(d.getMonth()-parseInt(v,10));const e=$('#arcDate');if(e){e.value=arcIso(d);arcPreview();}break;}
+    case 'ar-make':arcMake(el);break;
+    case 'ar-ver':{const i=$('#arcVerFile');if(i)i.click();break;}
+    case 'ar-purge':arcPurge(el);break;
+    case 'ar-view':arcOpenView(id);break;
+    case 'ar-drop':arcDrop(el);break;
+    case 'ar-row':if(ARC.open.has(id))ARC.open.delete(id);else ARC.open.add(id);arcDraw();break;
+    case 'ar-more':ARC.lim+=300;arcDraw();break;
     case 'close-modal':closeModal();break;
     case 'overlay':if(ev.target===el)closeModal();break;
     case 'save-settings':saveSettings();break;
@@ -2384,7 +2492,7 @@ function selPanel(){
   if(!can('backup'))return '';
   return '<div class="panel form"><h2>Ekspor dan impor selektif</h2><p class="hint" style="margin:0">Cadangkan atau pindahkan hanya <b>stok</b>, hanya <b>transaksi</b>, atau keduanya, lengkap dengan pilihan item tertentu. Saat impor, pilih mode <b>tambah</b>, <b>timpa</b>, atau <b>ganti semua</b>, lalu centang item yang ingin dimasukkan. Akun pengguna dan pengaturan toko tidak ikut berubah.</p>'
     +'<div class="actions"><button class="btn" data-act="xs-export">Ekspor data pilihan…</button><button class="btn" data-act="xs-import">Impor data…</button></div>'
-    +'<input id="impFile" class="sr" type="file" accept=".json,application/json" tabindex="-1"></div>';
+    +'<input id="impFile" class="sr" type="file" accept=".json,.gz,application/json,application/gzip" tabindex="-1"></div>';
 }
 const selDay=(s,end)=>s?new Date(s+'T00:00:00').getTime()+(end?86400000:0):0;
 function selFiltered(tab){
@@ -2455,7 +2563,7 @@ function selKinds(){
 }
 async function selOpenImport(file){
   let d=null;
-  try{d=JSON.parse(await file.text());}catch(e){}
+  try{d=JSON.parse(await readFileText(file));}catch(e){}
   if(!d||d.app!=='kasirku'||(!Array.isArray(d.products)&&!Array.isArray(d.sales))){toast('File ini bukan cadangan Kasirku');return;}
   const okP=x=>x&&typeof x==='object'&&typeof x.name==='string'&&x.name.trim()&&isFinite(x.price)&&isFinite(x.stock);
   const okS=x=>x&&typeof x==='object'&&typeof x.id==='string'&&Array.isArray(x.items)&&isFinite(x.total)&&isFinite(x.ts);
@@ -2588,6 +2696,195 @@ function dkPanel(){
     +'<p class="hint" style="margin:0">Pengaturan printer tersimpan di komputer ini. Tombol <b>Cetak struk</b> mengirim struk langsung ke printer di atas; jika gagal, dialog cetak biasa dibuka sebagai cadangan.</p></div>';
   return h;
 }
+
+/* ---------- arsip dan purge (tampilan) ---------- */
+const ARC={info:null,pre:null,before:0,id:'',fname:'',verified:false,view:null,sales:[],q:'',from:'',to:'',lim:150,open:new Set(),busy:false};
+const arcD=ts=>{const d=new Date(ts);return p2(d.getDate())+' '+MON[d.getMonth()]+' '+d.getFullYear();};
+const arcIso=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
+const arcMB=n=>(n/1048576).toFixed(n>=10485760?0:1)+' MB';
+function arcHashUI(ids){
+  const s=ids.slice().sort().join('|');let h1=0xdeadbeef,h2=0x41c6ce57;
+  for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677);}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (4294967296*(2097151&h2)+(h1>>>0)).toString(16)+'-'+ids.length;
+}
+async function readFileText(f){
+  const buf=new Uint8Array(await f.arrayBuffer());
+  if(buf[0]===0x1f&&buf[1]===0x8b){
+    if(typeof DecompressionStream==='undefined')throw new Error('Perangkat ini tidak bisa membuka file .gz');
+    return await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  }
+  return new TextDecoder().decode(buf);
+}
+async function gzipBlob(blob){
+  if(typeof CompressionStream==='undefined')return {blob,ext:'json'};
+  return {blob:await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob(),ext:'json.gz'};
+}
+function arcPanel(){
+  if(!can('backup'))return '';
+  return '<div class="panel form"><h2>Arsip dan purge transaksi</h2><div id="arcBox">'+(ARC.info?arcInner(ARC.info):'<p class="hint" style="margin:0">Memuat…</p>')+'</div>'
+    +'<input id="arcFile" class="sr" type="file" accept=".json,.gz,application/json,application/gzip" tabindex="-1"></div>';
+}
+function arcInner(i){
+  const big=i.count>=20000;
+  return '<p class="hint" style="margin:0">Agar aplikasi tetap ringan, simpan transaksi lama ke <b>file arsip</b>, lalu <b>purge</b> (hapus) dari database aktif. Arsip bisa dimuat kembali hanya untuk dilihat; arsip <b>tidak digabung</b> dengan transaksi aktif, jadi bisa dihapus lagi kapan saja.</p>'
+    +'<div class="arc-stats"><div><small>Transaksi aktif</small><b>'+num(i.count)+'</b></div><div><small>Transaksi tertua</small><b>'+(i.oldest?arcD(i.oldest):'—')+'</b></div>'
+    +'<div><small>Ruang dipakai aplikasi</small><b>'+(i.usage?arcMB(i.usage):'—')+'</b></div><div><small>Arsip dimuat</small><b>'+i.archives.length+'</b></div></div>'
+    +(big?'<div class="banner warn"><span>Transaksi aktif sudah banyak. Mengarsipkan transaksi lama akan membuat aplikasi lebih ringan.</span></div>':'')
+    +(i.last?'<p class="hint" style="margin:0">Arsip terakhir: '+esc(arcD(i.last.at))+' · '+num(i.last.count)+' transaksi sebelum '+esc(arcD(i.last.before))+'</p>':'')
+    +'<div class="actions"><button class="btn primary" data-act="ar-wizard">Arsipkan transaksi lama…</button><button class="btn" data-act="ar-load">Muat arsip dari file…</button>'
+    +'<button class="btn" data-act="ar-list">Lihat arsip ('+i.archives.length+')</button></div>';
+}
+async function loadArc(){
+  const box=$('#arcBox');if(!box)return;
+  try{ARC.info=await Store.api('GET','/api/archive/info');const b=$('#arcBox');if(b)b.innerHTML=arcInner(ARC.info);}
+  catch(e){const b=$('#arcBox');if(b)b.innerHTML='<p class="hint">'+esc(errMsg(e))+'</p>';}
+}
+/* --- langkah 1: pilih tanggal --- */
+function arcWizard(){
+  const t=new Date();t.setMonth(t.getMonth()-6);
+  ARC.before=0;ARC.pre=null;ARC.verified=false;
+  openModal('<div class="sheet" role="dialog" aria-label="Arsipkan transaksi lama"><h2>Arsipkan transaksi lama</h2>'
+    +'<p class="hint" style="margin:0">Transaksi <b>sebelum</b> tanggal yang dipilih disimpan ke satu file arsip. Setelah file diverifikasi, transaksi itu dihapus dari database aktif. Stok dan produk tidak berubah.</p>'
+    +'<div class="fgrid"><label class="f">Arsipkan transaksi sebelum tanggal<input id="arcDate" class="inp" type="date" max="'+arcIso(new Date())+'" value="'+arcIso(t)+'"></label></div>'
+    +'<div class="actions" style="justify-content:flex-start"><button type="button" class="btn sm" data-act="ar-preset" data-v="3">3 bulan lalu</button><button type="button" class="btn sm" data-act="ar-preset" data-v="6">6 bulan lalu</button><button type="button" class="btn sm" data-act="ar-preset" data-v="12">1 tahun lalu</button></div>'
+    +'<div id="arcPre" class="arc-pre"></div>'
+    +'<div class="actions"><span class="sp"></span><button type="button" class="btn ghost" data-act="close-modal">Batal</button><button type="button" id="arcMake" class="btn primary" data-act="ar-make" disabled>Buat file arsip</button></div></div>');
+  arcPreview();
+}
+async function arcPreview(){
+  const el=$('#arcDate'),box=$('#arcPre'),mk=$('#arcMake');if(!el||!box)return;
+  ARC.pre=null;if(mk)mk.disabled=true;
+  if(!el.value){box.innerHTML='';return;}
+  const before=new Date(el.value+'T00:00:00').getTime();ARC.before=before;
+  box.innerHTML='<p class="hint" style="margin:0">Menghitung…</p>';
+  try{
+    const p=await Store.api('POST','/api/archive/preview',{before});
+    if(!$('#arcPre')||ARC.before!==before)return;
+    if(!p.count){$('#arcPre').innerHTML='<div class="empty"><b>Tidak ada transaksi</b>Tidak ada transaksi sebelum '+esc(arcD(before))+'.</div>';return;}
+    ARC.pre=p;
+    $('#arcPre').innerHTML='<div class="arc-stats"><div><small>Transaksi</small><b>'+num(p.count)+'</b></div><div><small>Omzet (tanpa batal)</small><b>'+rp(p.total)+'</b></div><div><small>Dibatalkan</small><b>'+num(p.voidCount)+'</b></div><div><small>Periode</small><b>'+esc(arcD(p.first))+' – '+esc(arcD(p.last))+'</b></div></div>';
+    const m=$('#arcMake');if(m)m.disabled=false;
+  }catch(e){if($('#arcPre'))$('#arcPre').innerHTML='<p class="hint" style="color:var(--bad)">'+esc(errMsg(e))+'</p>';}
+}
+/* --- langkah 2: buat file --- */
+async function arcMake(el){
+  if(!ARC.pre||ARC.busy)return;
+  ARC.busy=true;el.disabled=true;const orig=el.textContent;el.textContent='Membuat arsip…';
+  try{
+    ARC.id='ARC-'+dayKey(Date.now()).replace(/-/g,'')+'-'+Math.random().toString(36).slice(2,8);
+    const hd=Store.headers();hd['Content-Type']='application/json';
+    const r=await fetch('/api/archive/export',{method:'POST',headers:hd,body:JSON.stringify({before:ARC.before,id:ARC.id})});
+    if(!r.ok){let d=null;try{d=await r.json();}catch(e){}throw new Error((d&&d.error)||'Gagal membuat arsip');}
+    const z=await gzipBlob(await r.blob());
+    ARC.fname='kasirku-arsip-'+dayKey(ARC.pre.first)+'_sd_'+dayKey(ARC.pre.last)+'.'+z.ext;
+    saveFile(ARC.fname,z.blob,z.ext==='json'?'application/json':'application/gzip');
+    ARC.busy=false;arcVerifyView();return;
+  }catch(e){toast(e instanceof TypeError?'Gagal. Periksa koneksi.':(e.message||'Gagal'));}
+  ARC.busy=false;if(el.isConnected){el.disabled=false;el.textContent=orig;}
+}
+/* --- langkah 3: verifikasi lalu purge --- */
+function arcVerifyView(msg,ok){
+  const p=ARC.pre;
+  openModal('<div class="sheet" role="dialog" aria-label="Verifikasi arsip"><h2>Verifikasi lalu purge</h2>'
+    +'<p class="hint" style="margin:0">File arsip <b>'+esc(ARC.fname)+'</b> ('+num(p.count)+' transaksi) sudah dibuat. Simpan di tempat aman, misalnya flashdisk atau penyimpanan cloud. Transaksi baru dihapus setelah Anda memverifikasi file tersebut.</p>'
+    +'<ol class="arc-steps"><li><b>Verifikasi:</b> pilih file arsip yang baru Anda simpan agar isinya diperiksa.<div class="actions" style="justify-content:flex-start"><button type="button" class="btn" data-act="ar-ver">Pilih file arsip…</button></div>'
+    +'<input id="arcVerFile" class="sr" type="file" accept=".json,.gz,application/json,application/gzip" tabindex="-1">'
+    +(msg?'<div class="banner'+(ok?'':' warn')+'"><span>'+esc(msg)+'</span></div>':'')+'</li>'
+    +'<li><b>Purge:</b> hapus '+num(p.count)+' transaksi tersebut dari database aktif. Salinan pengaman otomatis disimpan lebih dulu.</li></ol>'
+    +'<div class="actions"><button type="button" class="btn ghost" data-act="close-modal">Nanti saja</button><span class="sp"></span>'
+    +'<button type="button" class="btn ghost" data-act="ar-purge" data-v="skip">Purge tanpa verifikasi</button>'
+    +'<button type="button" id="arcPurge" class="btn primary" data-act="ar-purge"'+(ARC.verified?'':' disabled')+'>Purge sekarang</button></div></div>');
+}
+async function arcVerify(file){
+  ARC.verified=false;
+  try{
+    const d=JSON.parse(await readFileText(file));
+    if(!d||d.kind!=='archive'||d.archiveId!==ARC.id||!Array.isArray(d.sales))return arcVerifyView('File ini bukan arsip yang baru dibuat.',false);
+    const h=arcHashUI(d.sales.map(s=>s&&s.id));
+    if(d.sales.length!==ARC.pre.count||h!==ARC.pre.checksum||d.checksum!==ARC.pre.checksum)return arcVerifyView('Isi file tidak cocok ('+d.sales.length+' transaksi, seharusnya '+ARC.pre.count+'). Buat arsip ulang.',false);
+    ARC.verified=true;arcVerifyView('File utuh: '+num(d.sales.length)+' transaksi cocok. Purge sekarang aman dilakukan.',true);
+  }catch(e){arcVerifyView('File tidak bisa dibaca: '+(e.message||e),false);}
+}
+async function arcPurge(el){
+  if(ARC.busy)return;
+  if(el.dataset.v==='skip'&&!confirmTap(el,'Yakin tanpa verifikasi?'))return;
+  ARC.busy=true;el.disabled=true;
+  try{
+    const r=await Store.api('POST','/api/archive/purge',{before:ARC.before,count:ARC.pre.count,checksum:ARC.pre.checksum,id:ARC.id});
+    await Store.refresh();ARC.busy=false;
+    openModal('<div class="sheet" role="dialog" aria-label="Purge selesai"><h2>Purge selesai</h2><p style="margin:0"><b>'+num(r.removed)+'</b> transaksi dihapus dari database aktif. Arsipnya tersimpan di file <b>'+esc(ARC.fname)+'</b>. Untuk melihatnya lagi, pakai <b>Muat arsip dari file</b> di Pengaturan.</p>'
+      +'<div class="actions"><span class="sp"></span><button class="btn primary" data-act="close-modal">Selesai</button></div></div>');
+    render();loadArc();return;
+  }catch(e){toast(e instanceof TypeError?'Gagal. Periksa koneksi.':(e.message||'Gagal'));}
+  ARC.busy=false;if(el.isConnected)el.disabled=false;
+}
+/* --- arsip yang dimuat (terpisah dari transaksi aktif) --- */
+async function arcLoadFile(file){
+  let d=null;
+  try{d=JSON.parse(await readFileText(file));}catch(e){toast('File tidak bisa dibaca');return;}
+  try{
+    const m=await Store.api('POST','/api/archives',{archive:d,name:file.name});
+    toast('Arsip dimuat: '+num(m.count)+' transaksi. Tidak digabung dengan transaksi aktif.');
+    loadArc();arcOpenView(m.id);
+  }catch(e){toast(errMsg(e));}
+}
+async function arcList(){
+  let list=[];try{list=await Store.api('GET','/api/archives');}catch(e){toast(errMsg(e));return;}
+  const rows=list.length?list.map(a=>'<div class="sel-row"><span class="sel-main"><b>'+esc(arcD(a.first))+' – '+esc(arcD(a.last))+'</b><small>'+num(a.count)+' transaksi · omzet '+rp(a.total)+' · dimuat '+esc(arcD(a.loadedAt))+'</small><small>'+esc(a.name||a.id)+'</small></span>'
+      +'<span class="sel-side" style="flex-direction:row;gap:6px"><button class="btn sm" data-act="ar-view" data-id="'+esc(a.id)+'">Buka</button><button class="btn sm ghost" data-act="ar-drop" data-id="'+esc(a.id)+'">Hapus</button></span></div>').join('')
+    :'<div class="empty"><b>Belum ada arsip dimuat</b>Pakai "Muat arsip dari file" untuk melihat transaksi lama.</div>';
+  openModal('<div class="sheet sel" role="dialog" aria-label="Arsip dimuat"><h2>Arsip yang dimuat</h2><p class="hint" style="margin:0">Arsip hanya untuk dilihat dan tidak masuk laporan atau stok aktif. <b>Hapus</b> mengeluarkan arsip dari aplikasi (filenya tetap aman di tempat Anda menyimpannya).</p>'
+    +'<div class="sel-list">'+rows+'</div><div class="actions"><button class="btn" data-act="ar-load">Muat arsip dari file…</button><span class="sp"></span><button class="btn primary" data-act="close-modal">Tutup</button></div></div>');
+}
+async function arcOpenView(id){
+  let list=[],meta=null;
+  try{const all=await Store.api('GET','/api/archives');meta=all.find(a=>a.id===id);list=await Store.api('GET','/api/archives/'+id+'/sales');}catch(e){toast(errMsg(e));return;}
+  if(!meta)return;
+  ARC.view=meta;ARC.sales=list;ARC.q='';ARC.from='';ARC.to='';ARC.lim=150;ARC.open=new Set();
+  openModal('<div class="sheet sel" role="dialog" aria-label="Arsip transaksi"><h2>Arsip transaksi</h2>'
+    +'<div class="banner warn"><span><b>ARSIP · hanya baca.</b> '+esc(arcD(meta.first))+' – '+esc(arcD(meta.last))+' · '+esc(meta.name||meta.id)+'. Tidak termasuk laporan, riwayat, dan stok aktif.</span></div>'
+    +'<div id="arcSum" class="arc-stats"></div>'
+    +'<div class="sel-tools"><input id="arcQ" class="inp" placeholder="Cari nomor, kasir, nama barang…" autocomplete="off"><span class="sel-dates"><input id="arcFrom" class="inp" type="date" aria-label="Dari tanggal"><input id="arcTo" class="inp" type="date" aria-label="Sampai tanggal"></span></div>'
+    +'<div id="arcList" class="sel-list"></div>'
+    +'<div class="actions"><button class="btn ghost" data-act="ar-drop" data-id="'+esc(meta.id)+'" data-v="view">Hapus arsip ini dari aplikasi</button><span class="sp"></span><button class="btn primary" data-act="close-modal">Tutup</button></div></div>');
+  arcDraw();
+}
+function arcFiltered(){
+  const q=ARC.q.trim().toLowerCase(),f=ARC.from?new Date(ARC.from+'T00:00:00').getTime():0,t=ARC.to?new Date(ARC.to+'T00:00:00').getTime()+86400000:0;
+  return ARC.sales.filter(s=>{
+    if(f&&s.ts<f)return false;if(t&&s.ts>=t)return false;
+    return !q||(String(s.no)+' '+(s.cashier||'')+' '+s.items.map(i=>i.name).join(' ')).toLowerCase().indexOf(q)>=0;
+  });
+}
+function arcDraw(){
+  const box=$('#arcList');if(!box)return;const keep=box.scrollTop;
+  const all=arcFiltered(),show=all.slice(0,ARC.lim),sm=all.reduce((a,s)=>{if(s.void)a.v++;else{a.t+=s.total;a.n++;}return a;},{t:0,n:0,v:0});
+  box.innerHTML=show.length?show.map(s=>{
+    const on=ARC.open.has(s.id);
+    return '<div class="arc-row'+(on?' on':'')+'"><button type="button" class="sel-row" data-act="ar-row" data-id="'+esc(s.id)+'"><span class="sel-main"><b>'+esc(s.no||s.id)+'</b>'+(s.void?' <span class="tag bad">Batal</span>':'')+'<small>'+esc(fmtDate(s.ts))+' · '+esc(s.cashier||'—')+' · '+esc(s.method||'')+' · '+s.items.length+' item</small></span><span class="sel-side">'+rp(s.total)+'</span></button>'
+      +(on?'<div class="arc-det">'+s.items.map(i=>'<div><span>'+num(i.qty)+'× '+esc(i.name)+'</span><span>'+rp(i.price*i.qty)+'</span></div>').join('')
+        +(s.discount?'<div><span>Diskon</span><span>-'+rp(s.discount)+'</span></div>':'')+(s.tax?'<div><span>Pajak</span><span>'+rp(s.tax)+'</span></div>':'')
+        +'<div class="arc-tot"><span>Total</span><span>'+rp(s.total)+'</span></div><div><span>Bayar</span><span>'+rp(s.paid)+'</span></div><div><span>Kembali</span><span>'+rp(s.change)+'</span></div></div>':'')+'</div>';}).join('')
+      +(all.length>show.length?'<button type="button" class="btn sm ghost" data-act="ar-more" style="margin:8px auto">Tampilkan lebih banyak ('+num(all.length-show.length)+' lagi)</button>':'')
+    :'<div class="empty"><b>Tidak ada yang cocok</b>Ubah kata kunci atau rentang tanggal.</div>';
+  box.scrollTop=keep;
+  const su=$('#arcSum');if(su)su.innerHTML='<div><small>Transaksi'+(all.length!==ARC.sales.length?' (sesuai filter)':'')+'</small><b>'+num(sm.n)+'</b></div><div><small>Omzet</small><b>'+rp(sm.t)+'</b></div><div><small>Dibatalkan</small><b>'+num(sm.v)+'</b></div><div><small>Rata-rata</small><b>'+rp(sm.n?Math.round(sm.t/sm.n):0)+'</b></div>';
+}
+async function arcDrop(el){
+  if(!confirmTap(el,'Yakin hapus arsip?'))return;
+  try{await Store.api('POST','/api/archives/'+el.dataset.id+'/drop');toast('Arsip dihapus dari aplikasi');}catch(e){toast(errMsg(e));return;}
+  if(el.dataset.v==='view'){closeModal();loadArc();}else{loadArc();arcList();}
+}
+document.addEventListener('change',ev=>{
+  const t=ev.target;if(!t)return;
+  if(t.id==='arcFile'){const f=t.files&&t.files[0];t.value='';if(f)arcLoadFile(f);return;}
+  if(t.id==='arcVerFile'){const f=t.files&&t.files[0];t.value='';if(f)arcVerify(f);return;}
+  if(t.id==='arcDate'){arcPreview();return;}
+  if(t.id==='arcFrom'||t.id==='arcTo'){ARC[t.id==='arcFrom'?'from':'to']=t.value;ARC.lim=150;arcDraw();}
+});
+document.addEventListener('input',ev=>{const t=ev.target;if(t&&t.id==='arcQ'){ARC.q=t.value;ARC.lim=150;arcDraw();}});
 
 async function backup(){
   try{

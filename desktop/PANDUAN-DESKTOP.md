@@ -3,7 +3,7 @@
 Aplikasi kasir offline untuk komputer/laptop Windows. Data tersimpan di komputer, tidak perlu internet atau server.
 
 ## 1. Pasang
-1. Unduh **Kasirku-Setup-1.1.0.exe** (installer) atau **Kasirku-Portable-1.1.0.exe** (langsung jalan tanpa pasang).
+1. Unduh **Kasirku-Setup-1.2.0.exe** (installer) atau **Kasirku-Portable-1.2.0.exe** (langsung jalan tanpa pasang).
 2. Windows SmartScreen mungkin memperingatkan karena aplikasi belum bertanda tangan digital: klik **Informasi lebih lanjut > Tetap jalankan**.
 3. Buka Kasirku, buat akun pemilik. Masa percobaan 7 hari; sesudahnya masukkan kunci lisensi `KSR1-...` dari generator lisensi.
 
@@ -52,6 +52,20 @@ Jika pencetakan langsung gagal, aplikasi membuka dialog cetak Windows biasa seba
    - **Ganti semua**: data lama jenis itu dihapus lalu diisi hanya dengan item yang dicentang (perlu konfirmasi dua kali).
 4. Produk dicocokkan lewat ID, lalu SKU, lalu nama. Transaksi lewat ID. Impor transaksi tidak mengubah stok.
 5. Sebelum impor, salinan pengaman otomatis disimpan.
+
+## 3b. Arsip dan purge transaksi (Pengaturan > Arsip dan purge transaksi)
+Supaya aplikasi tetap ringan, transaksi lama bisa disimpan ke file lalu dihapus dari database aktif.
+
+1. **Arsipkan transaksi lama...**: pilih tanggal batas (atau tombol 3 bulan / 6 bulan / 1 tahun lalu). Aplikasi menampilkan jumlah transaksi, omzet, dan periode yang akan diarsipkan. Transaksi hari ini tidak bisa diarsipkan.
+2. **Buat file arsip**: file `kasirku-arsip-<tanggal>_sd_<tanggal>.json.gz` (terkompresi, sekitar 3% dari ukuran asli) disimpan lewat dialog simpan. Simpan di flashdisk atau cloud.
+3. **Verifikasi**: pilih file yang baru Anda simpan. Aplikasi memeriksa jumlah dan isi transaksinya. Tombol **Purge sekarang** baru aktif setelah file cocok (ada juga "Purge tanpa verifikasi" dengan konfirmasi dua kali).
+4. **Purge**: transaksi itu dihapus dari database aktif. Salinan pengaman disimpan lebih dulu, dan stok tidak berubah. Jika ada perubahan data sejak arsip dibuat, purge ditolak dan arsip harus dibuat ulang.
+
+**Melihat arsip kembali**: **Muat arsip dari file...** lalu **Buka**. Arsip dimuat di tempat terpisah, hanya baca (cari, filter tanggal, ringkasan omzet, rincian item), dan **tidak digabung** dengan transaksi aktif, laporan, atau stok. Jika sudah tidak diperlukan, klik **Hapus** pada daftar arsip (purge arsip); file aslinya tetap aman di tempat Anda menyimpannya dan bisa dimuat lagi kapan saja.
+
+Jika suatu saat ingin menggabungkan arsip ke data aktif, pakai **Impor data** (file arsip `.json.gz` juga bisa dibaca di sana).
+
+Uji kecepatan (browser): 18.750 transaksi diarsipkan dalam sekitar 1,4 detik, purge sekitar 3 detik.
 
 ## 4. Membangun sendiri
 `npm install` lalu `npm start` untuk menjalankan, `npm run dist` untuk membuat installer (di Windows). Workflow GitHub Actions `build-desktop.yml` membuat installer otomatis dan menerbitkannya di Releases.
