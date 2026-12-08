@@ -48,10 +48,10 @@ function startPick(kind,wc,list,cb){
 function wireDevices(ses){
   ses.setPermissionCheckHandler((wc,perm,origin)=>{
     if(!origin||origin.indexOf(ORIGIN)!==0)return false;
-    return ['serial','usb','bluetooth','clipboard-sanitized-write','fullscreen'].indexOf(perm)>=0;
+    return ['serial','usb','bluetooth','clipboard-sanitized-write','fullscreen','media'].indexOf(perm)>=0;
   });
   ses.setPermissionRequestHandler((wc,perm,cb,det)=>{
-    const o=det&&det.requestingUrl||'';cb(o.indexOf(ORIGIN)===0&&['clipboard-sanitized-write','fullscreen'].indexOf(perm)>=0);
+    const o=det&&det.requestingUrl||'';cb(o.indexOf(ORIGIN)===0&&['clipboard-sanitized-write','fullscreen','media'].indexOf(perm)>=0);
   });
   ses.setDevicePermissionHandler(d=>!!d.origin&&d.origin.indexOf(ORIGIN)===0&&(d.deviceType==='serial'||d.deviceType==='usb'||d.deviceType==='bluetooth'));
   ses.on('select-serial-port',(ev,list,wc,cb)=>{ev.preventDefault();startPick('serial',wc,list,cb);});

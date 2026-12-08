@@ -3,7 +3,7 @@
 Aplikasi kasir offline untuk komputer/laptop Windows. Data tersimpan di komputer, tidak perlu internet atau server.
 
 ## 1. Pasang
-1. Unduh **Kasirku-Setup-1.2.0.exe** (installer) atau **Kasirku-Portable-1.2.0.exe** (langsung jalan tanpa pasang).
+1. Unduh **Kasirku-Setup-1.3.0.exe** (installer) atau **Kasirku-Portable-1.3.0.exe** (langsung jalan tanpa pasang).
 2. Windows SmartScreen mungkin memperingatkan karena aplikasi belum bertanda tangan digital: klik **Informasi lebih lanjut > Tetap jalankan**.
 3. Buka Kasirku, buat akun pemilik. Masa percobaan 7 hari; sesudahnya masukkan kunci lisensi `KSR1-...` dari generator lisensi.
 
@@ -66,6 +66,18 @@ Supaya aplikasi tetap ringan, transaksi lama bisa disimpan ke file lalu dihapus 
 Jika suatu saat ingin menggabungkan arsip ke data aktif, pakai **Impor data** (file arsip `.json.gz` juga bisa dibaca di sana).
 
 Uji kecepatan (browser): 18.750 transaksi diarsipkan dalam sekitar 1,4 detik, purge sekitar 3 detik.
+
+## 3c. Scan barcode
+Barcode dicocokkan dengan kolom **SKU / kode produk**. Isi SKU setiap produk dengan angka barcode di kemasannya (EAN-13, UPC-A, dll.).
+
+- **Scanner USB / Bluetooth mode keyboard** (paling umum): langsung dikenali, tanpa pengaturan. Aplikasi membedakan scan dari ketikan manusia lewat kecepatan tombol. Jika scanner Bluetooth sering tidak terbaca, ubah **Pengaturan > Pemindai barcode > Kecepatan scanner** ke *Lambat*.
+- **Kasir**: scan menambah barang ke pesanan (scan lagi = jumlah naik; stok habis ditolak). Mengetik SKU lalu Enter di kolom cari juga bekerja.
+- **Form produk**: scan mengisi kolom SKU dan memperingatkan jika SKU sudah dipakai.
+- **Stok**: scan membuka restok produk tersebut. Tombol **Terima barang (scan)** untuk menerima banyak barang sekaligus: scan berulang menambah jumlah, bisa diubah, lalu simpan. Barcode yang belum terdaftar bisa langsung dibuatkan produknya.
+- **Barcode tak dikenal**: muncul tawaran *Tambah produk baru* dengan SKU terisi.
+- **Scanner serial / COM**: Pengaturan > Pemindai barcode > Pilih port.
+- **Kamera**: tombol Kamera di Kasir (jika Windows/Chromium mendukung `BarcodeDetector`).
+- Tes: Pengaturan > Pemindai barcode > kolom *Tes pemindai*.
 
 ## 4. Membangun sendiri
 `npm install` lalu `npm start` untuk menjalankan, `npm run dist` untuk membuat installer (di Windows). Workflow GitHub Actions `build-desktop.yml` membuat installer otomatis dan menerbitkannya di Releases.

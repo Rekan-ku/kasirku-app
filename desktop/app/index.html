@@ -1491,7 +1491,7 @@ const canSave=()=>true;
 
 /* ---------- modal ---------- */
 function openModal(html){$('#modal').innerHTML='<div class="overlay" data-act="overlay">'+html+'</div>';const f=$('#modal [autofocus]');if(f)f.focus();}
-function closeModal(){$('#modal').innerHTML='';if(typeof dkCancel==='function')dkCancel();}
+function closeModal(){$('#modal').innerHTML='';if(typeof scCamStop==='function')scCamStop();if(typeof dkCancel==='function')dkCancel();if(typeof rcvReturn==='function')rcvReturn();}
 function openReceipt(sale,fresh){
   M.sale=sale;const st=sale.st||Store.settings;
   const printBtn='<button class="btn primary" data-act="print">Cetak struk</button>';
@@ -1992,7 +1992,7 @@ function viewPOS(){
       +'<span class="p-foot"><span class="p-price">'+rp(p.price)+'</span><span class="p-stock'+(out?' bad':low?' warn':'')+'">'+(out?'Habis':(low?'Sisa ':'Stok ')+p.stock)+'</span></span></button>';
   }).join('');
   return '<div class="pos"><section class="catalog">'
-    +'<input id="q" class="inp" type="search" placeholder="Cari produk atau SKU" autocomplete="off" autocapitalize="off" value="'+esc(S.q)+'">'
+    +(scCamOK()?'<div style="display:flex;gap:8px">':'')+'<input id="q" class="inp" type="search" placeholder="Cari produk atau SKU" autocomplete="off" autocapitalize="off" value="'+esc(S.q)+'">'+(scCamOK()?'<button class="btn" data-act="scan-cam">Kamera</button></div>':'')
     +'<div class="chips">'+chips+'</div><div id="gridScroll" class="grid">'+grid+'</div></section>'
     +cartHTML(t)+'</div>'
     +'<button class="cartbar" data-act="cart-open"'+(t.count?'':' hidden')+'><span>'+t.count+' item</span><span class="mono">'+rp(t.total)+'</span><span>Lihat pesanan ›</span></button>'
@@ -2039,7 +2039,7 @@ function viewStock(){
   const hasEx=all.some(p=>p.example)&&can('products');
   const canNew=can('products');
   const hdrAct='<div class="c-act" style="visibility:hidden">'+(can('restock')?'<span class="btn sm">Restok</span>':'')+(can('products')?'<span class="btn sm">Ubah</span>':'')+'</div>';
-  return '<div class="head"><h1>Stok</h1><div class="tools"><input id="sq" class="inp" type="search" placeholder="Cari nama atau SKU" autocomplete="off" autocapitalize="off" value="'+esc(S.sq)+'">'+(canNew?'<button class="btn" data-act="export-stock">Ekspor</button><button class="btn" data-act="import-pick">Impor</button><button class="btn'+(S.selMode?' primary':'')+'" data-act="sel-mode">'+(S.selMode?'Selesai':'Pilih')+'</button><button class="btn primary" data-act="new-product">+ Produk</button>':'')+'</div></div>'
+  return '<div class="head"><h1>Stok</h1><div class="tools"><input id="sq" class="inp" type="search" placeholder="Cari nama atau SKU" autocomplete="off" autocapitalize="off" value="'+esc(S.sq)+'">'+(can('restock')?'<button class="btn" data-act="rcv-open">Terima barang (scan)</button>':'')+(canNew?'<button class="btn" data-act="export-stock">Ekspor</button><button class="btn" data-act="import-pick">Impor</button><button class="btn'+(S.selMode?' primary':'')+'" data-act="sel-mode">'+(S.selMode?'Selesai':'Pilih')+'</button><button class="btn primary" data-act="new-product">+ Produk</button>':'')+'</div></div>'
     +'<div class="kpis"><div class="kpi"><small>Jumlah produk</small><b>'+all.length+'</b></div><div class="kpi"><small>Total unit</small><b>'+num(units)+'</b></div>'+(can('profit')?'<div class="kpi"><small>Nilai stok (modal)</small><b>'+rp(val)+'</b></div>':'')+'<div class="kpi"><small>Menipis / habis</small><b>'+nLow+' / '+nOut+'</b></div></div>'
     +'<div class="chips"><button class="chip'+(S.low?' on':'')+'" data-act="low">Perlu restok</button>'+chips+'</div>'
     +(S.selMode?'<div class="banner"><span><b>'+S.sel.size+'</b> produk dipilih</span><span class="actions"><button class="btn sm" data-act="sel-all">Pilih semua ('+list.length+')</button><button class="btn sm" data-act="sel-none">Kosongkan</button><button class="btn sm danger" data-act="sel-del"'+(S.sel.size?'':' disabled')+'>Hapus terpilih</button></span></div>':'')
@@ -2163,6 +2163,7 @@ function viewSet(){
     h+='<div class="panel form"><h2>Cadangan data</h2><p class="hint" style="margin:0">'+info+'</p><div class="actions"><button class="btn" data-act="backup">Unduh cadangan</button><button class="btn" data-act="restore-pick">Pulihkan dari cadangan</button></div></div>';
     h+=selPanel();
     h+=arcPanel();
+    h+=scanPanel();
     h+=abkPanel();
   }
   return h+'</div>';
@@ -2344,6 +2345,17 @@ async function onAct(act,el,ev){
     case 'xs-go':selGo(el);break;
     case 'dk-pick':dkResolve(id);break;
     case 'abk-open':if(window.KasirDesktop)window.KasirDesktop.openBackupDir();break;
+    case 'rcv-open':rcvOpen();break;
+    case 'rcv-clear':RCV.items=[];rcvDraw();break;
+    case 'rcv-save':rcvSave(el);break;
+    case 'rcv-inc':{const it=RCV.items.find(x=>x.key===id);if(it){it.qty++;rcvDraw();}break;}
+    case 'rcv-dec':{const it=RCV.items.find(x=>x.key===id);if(it){it.qty--;if(it.qty<1)RCV.items=RCV.items.filter(x=>x!==it);rcvDraw();}break;}
+    case 'rcv-del':RCV.items=RCV.items.filter(x=>x.key!==id);rcvDraw();break;
+    case 'rcv-new':{const it=RCV.items.find(x=>x.key===id);if(it){RCV.returning=true;scNew(it.code);}break;}
+    case 'sc-new':scNew(v);break;
+    case 'sc-serial':scSerialPick();break;
+    case 'sc-serial-off':{await scSerialStop();Object.assign(SC.cfg.serial,{on:false,id:'',name:'',vid:0,pid:0});scSave();const bx=$('#scanBox');if(bx)bx.innerHTML=scanInner();break;}
+    case 'scan-cam':scCamOpen();break;
     case 'ar-wizard':arcWizard();break;
     case 'ar-load':{const i=$('#arcFile');if(i)i.click();break;}
     case 'ar-list':arcList();break;
@@ -2483,6 +2495,255 @@ document.addEventListener('submit',ev=>{
   else if(ev.target.id==='rform')saveRestock();
 });
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')closeModal();});
+
+/* ---------- pemindai barcode: scanner USB/Bluetooth (keyboard), serial/COM, kamera ---------- */
+const SC=(()=>{
+  let cfg={on:true,beep:true,gap:35,min:4,serial:{on:false,id:'',name:'',baud:9600,vid:0,pid:0}};
+  try{const o=JSON.parse(localStorage.getItem('kasirku.scan')||'null');if(o)cfg=Object.assign(cfg,o,{serial:Object.assign(cfg.serial,o.serial||{})});}catch(e){}
+  return {cfg,buf:'',t:0,fast:0,leaked:0,burst:false,idle:null,last:null,port:null,reader:null,serialState:'',cam:null,camTimer:null,camLast:'',camT:0,ac:null};
+})();
+const RCV={items:[],returning:false};
+const scSave=()=>{try{localStorage.setItem('kasirku.scan',JSON.stringify(SC.cfg));}catch(e){}};
+function scBeep(ok){
+  if(!SC.cfg.beep)return;
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;SC.ac=SC.ac||new AC();
+    const o=SC.ac.createOscillator(),g=SC.ac.createGain();o.type=ok?'sine':'square';o.frequency.value=ok?1500:280;g.gain.value=0.08;
+    o.connect(g);g.connect(SC.ac.destination);o.start();o.stop(SC.ac.currentTime+(ok?0.07:0.22));
+  }catch(e){}
+}
+function scFind(code){
+  const c=String(code).trim().toLowerCase();if(!c)return null;
+  const by=x=>Store.products.find(p=>(p.sku||'').trim().toLowerCase()===x)||null;
+  let p=by(c);
+  if(!p&&/^\d{13}$/.test(c)&&c[0]==='0')p=by(c.slice(1));
+  if(!p&&/^\d{12}$/.test(c))p=by('0'+c);
+  return p;
+}
+const scModalOpen=()=>!!$('#modal').firstChild;
+function scanDeliver(code,src){
+  code=String(code).trim();if(!code||!SC.cfg.on)return;
+  SC.last={code,src,at:Date.now()};
+  const el=$('#scanLast');if(el)el.innerHTML='Terbaca: <b class="mono">'+esc(code)+'</b> ('+esc(src)+')';
+  if(!Store.me||!S.loaded)return;
+  if($('#rcvList')){rcvAdd(code);return;}
+  const pf=$('#pform');
+  if(pf){
+    const i=$('#f-sku');if(i){
+      const dup=scFind(code),own=pf.dataset.id;
+      i.value=code;i.dispatchEvent(new Event('input',{bubbles:true}));
+      if(dup&&dup.id!==own){scBeep(false);toast('SKU '+code+' sudah dipakai oleh '+dup.name);}
+      else{scBeep(true);toast('SKU diisi: '+code);const n=$('#f-name');if(n&&!n.value)n.focus();else{const p=$('#f-price');if(p&&!p.value)p.focus();}}
+    }
+    return;
+  }
+  if(scModalOpen()&&!SC.cam){scBeep(false);return;}
+  const p=scFind(code);
+  if(S.view==='pos'&&can('sell')){
+    if(!p){scBeep(false);scUnknown(code);return;}
+    const before=(S.cart.find(x=>x.pid===p.id)||{qty:0}).qty;
+    addToCart(p.id);
+    const after=(S.cart.find(x=>x.pid===p.id)||{qty:0}).qty;
+    if(after>before){scBeep(true);toast('+1 '+p.name+' ('+after+')');}else scBeep(false);
+    return;
+  }
+  if(S.view==='stock'){
+    if(!p){scBeep(false);scUnknown(code);return;}
+    if(!can('restock')){scBeep(true);toast(p.name+': stok '+p.stock);return;}
+    scBeep(true);openRestock(p.id);return;
+  }
+  scBeep(!!p);toast(p?p.name+' (stok '+p.stock+')':'Barcode '+code+' belum terdaftar');
+}
+function scUnknown(code){
+  if(!can('products')){toast('Barcode '+code+' belum terdaftar');return;}
+  openModal('<div class="sheet" role="dialog" aria-label="Barcode belum terdaftar"><h2>Barcode belum terdaftar</h2><p style="margin:0"><b class="mono">'+esc(code)+'</b> tidak ada di daftar produk. Tambahkan sebagai produk baru?</p>'
+    +'<div class="actions"><span class="sp"></span><button class="btn ghost" data-act="close-modal">Tutup</button><button class="btn primary" data-act="sc-new" data-v="'+esc(code)+'">Tambah produk baru</button></div></div>');
+}
+function scNew(code){
+  openProduct();const i=$('#f-sku');if(i)i.value=code;const n=$('#f-name');if(n)n.focus();
+}
+/* --- keyboard wedge: deteksi rentetan karakter cepat yang diakhiri Enter/Tab --- */
+function scReset(){clearTimeout(SC.idle);SC.buf='';SC.fast=0;SC.leaked=0;SC.burst=false;}
+function scStrip(){
+  const el=document.activeElement;
+  if(SC.leaked>0&&el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA')&&typeof el.value==='string'){
+    const lead=SC.buf.slice(0,SC.leaked);
+    if(el.value.endsWith(lead)){el.value=el.value.slice(0,el.value.length-lead.length);el.dispatchEvent(new Event('input',{bubbles:true}));}
+  }
+}
+function scFinish(src){
+  const code=SC.buf;scStrip();scReset();scanDeliver(code,src||'scanner');
+}
+document.addEventListener('keydown',ev=>{
+  if(!SC.cfg.on||ev.ctrlKey||ev.metaKey||ev.altKey||ev.isComposing)return;
+  const now=performance.now(),gap=now-SC.t;SC.t=now;const k=ev.key;
+  if(k==='Enter'||k==='Tab'){
+    if(SC.buf.length>=SC.cfg.min&&SC.burst){ev.preventDefault();ev.stopPropagation();scFinish('scanner');}
+    else scReset();
+    return;
+  }
+  if(!k||k.length!==1)return;
+  if(gap>SC.cfg.gap)scReset();
+  if(SC.buf.length>0)SC.fast++;
+  SC.buf+=k;
+  if(SC.fast>=2)SC.burst=true;
+  if(SC.burst){ev.preventDefault();ev.stopPropagation();}else SC.leaked++;
+  clearTimeout(SC.idle);
+  SC.idle=setTimeout(()=>{if(SC.burst&&SC.buf.length>=Math.max(SC.cfg.min,6))scFinish('scanner');else scReset();},Math.max(90,SC.cfg.gap*2));
+},true);
+/* --- scanner serial / COM (aplikasi desktop) --- */
+async function scSerialStop(){
+  const r=SC.reader,p=SC.port;SC.reader=null;SC.port=null;
+  try{if(r)await r.cancel();}catch(e){}try{if(r)r.releaseLock();}catch(e){}try{if(p)await p.close();}catch(e){}
+  SC.serialState='';
+}
+async function scSerialRun(port){
+  await scSerialStop();
+  await port.open({baudRate:SC.cfg.serial.baud||9600});
+  SC.port=port;SC.serialState='terhubung';
+  const reader=port.readable.getReader();SC.reader=reader;
+  const dec=new TextDecoder();let acc='',tm=null;
+  try{
+    for(;;){
+      const {value,done}=await reader.read();if(done)break;
+      acc+=dec.decode(value,{stream:true});clearTimeout(tm);
+      let m;while((m=acc.search(/[\r\n]/))>=0){const c=acc.slice(0,m).trim();acc=acc.slice(m+1);if(c)scanDeliver(c,'serial');}
+      if(acc.length>=4)tm=setTimeout(()=>{const c=acc.trim();acc='';if(c)scanDeliver(c,'serial');},150);
+    }
+  }catch(e){}
+  try{reader.releaseLock();}catch(e){}
+  if(SC.port===port){SC.port=null;SC.reader=null;SC.serialState='terputus';const b=$('#scanSerialState');if(b)b.textContent='terputus';}
+}
+async function scSerialPick(){
+  if(!navigator.serial)return;
+  try{
+    DK.last='';const port=await navigator.serial.requestPort();const i=port.getInfo?port.getInfo():{};
+    Object.assign(SC.cfg.serial,{on:true,id:i.usbVendorId?'usb':'com',name:DK.last||'Port serial',vid:i.usbVendorId||0,pid:i.usbProductId||0});scSave();
+    scSerialRun(port);toast('Pemindai serial tersambung');
+  }catch(e){if(!(e&&e.name==='NotFoundError'))toast(errMsg(e));}
+  const bx=$('#scanBox');if(bx)bx.innerHTML=scanInner();
+}
+async function scSerialAuto(){
+  const c=SC.cfg.serial;if(!c.on||!c.vid||!navigator.serial||SC.port)return;
+  try{
+    const ps=await navigator.serial.getPorts();
+    const port=ps.find(p=>{const i=p.getInfo();return i.usbVendorId===c.vid&&i.usbProductId===c.pid;});
+    if(port)scSerialRun(port).catch(()=>{SC.serialState='gagal dibuka';});
+  }catch(e){}
+}
+/* --- kamera (BarcodeDetector) --- */
+const scCamOK=()=>!!(window.BarcodeDetector&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
+function scCamStop(){
+  clearInterval(SC.camTimer);SC.camTimer=null;
+  if(SC.cam){try{SC.cam.getTracks().forEach(t=>t.stop());}catch(e){}SC.cam=null;}
+}
+async function scCamOpen(){
+  if(!scCamOK()){toast('Kamera tidak didukung di perangkat ini');return;}
+  openModal('<div class="sheet" role="dialog" aria-label="Scan kamera"><h2>Scan dengan kamera</h2><video id="scVideo" playsinline muted style="width:100%;border-radius:12px;background:#000;max-height:50vh"></video>'
+    +'<p class="hint" style="margin:0" id="scCamMsg">Arahkan barcode ke kamera.</p><div class="actions"><span class="sp"></span><button class="btn primary" data-act="close-modal">Selesai</button></div></div>');
+  try{
+    SC.cam=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    const v=$('#scVideo');if(!v){scCamStop();return;}v.srcObject=SC.cam;await v.play();
+    const det=new BarcodeDetector();
+    SC.camTimer=setInterval(async()=>{
+      if(!v.isConnected){scCamStop();return;}
+      try{const r=await det.detect(v);if(!r.length)return;const c=r[0].rawValue,now=Date.now();
+        if(c===SC.camLast&&now-SC.camT<2000)return;SC.camLast=c;SC.camT=now;
+        const m=$('#scCamMsg');if(m)m.textContent='Terbaca: '+c;
+        scanDeliver(c,'kamera');
+      }catch(e){}
+    },200);
+  }catch(e){toast('Kamera tidak bisa dibuka: '+(e.message||e));closeModal();}
+}
+/* --- layar Terima barang --- */
+function rcvOpen(){
+  RCV.returning=false;
+  openModal('<div class="sheet sel" role="dialog" aria-label="Terima barang"><h2>Terima barang (scan)</h2>'
+    +'<p class="hint" style="margin:0">Scan barcode barang yang datang. Setiap scan menambah 1 unit; ubah jumlah bila perlu, lalu <b>Simpan stok</b>. Stok baru berubah setelah disimpan.</p>'
+    +'<div class="sel-tools"><input id="rcvIn" class="inp" placeholder="Scan di sini, atau ketik SKU lalu Enter" autocomplete="off" autofocus></div>'
+    +'<div id="rcvList" class="sel-list"></div>'
+    +'<div class="actions"><small id="rcvSum" style="margin-right:auto"></small><button type="button" class="btn ghost" data-act="rcv-clear">Kosongkan</button><button type="button" class="btn ghost" data-act="close-modal">Tutup</button><button type="button" id="rcvSave" class="btn primary" data-act="rcv-save">Simpan stok</button></div></div>');
+  rcvDraw();
+}
+function rcvAdd(code){
+  const c=String(code).trim();if(!c)return;
+  const p=scFind(c),key=p?p.id:c;
+  let it=RCV.items.find(x=>x.key===key);
+  if(it)it.qty++;else RCV.items.unshift({key,code:c,qty:1});
+  scBeep(!!p);rcvDraw();
+}
+function rcvDraw(){
+  const box=$('#rcvList');if(!box)return;
+  let units=0,n=0,unk=0;
+  box.innerHTML=RCV.items.length?RCV.items.map(it=>{
+    const p=scFind(it.code);
+    if(!p){unk++;return '<div class="sel-row"><span class="sel-main"><b>'+esc(it.code)+'</b><small style="color:var(--bad)">Barcode belum terdaftar'+(it.qty>1?' · '+it.qty+'×':'')+'</small></span><span class="sel-side" style="flex-direction:row;gap:6px">'
+      +(can('products')?'<button class="btn sm" data-act="rcv-new" data-id="'+esc(it.key)+'">Buat produk</button>':'')+'<button class="btn sm ghost" data-act="rcv-del" data-id="'+esc(it.key)+'" aria-label="Hapus">✕</button></span></div>';}
+    units+=it.qty;n++;
+    return '<div class="sel-row"><span class="sel-main"><b>'+esc(p.name)+'</b><small>'+esc(p.sku||'')+' · stok '+num(p.stock)+' → <b>'+num(p.stock+it.qty)+'</b></small></span><span class="sel-side" style="flex-direction:row;align-items:center;gap:6px">'
+      +'<button class="btn sm" data-act="rcv-dec" data-id="'+esc(it.key)+'" aria-label="Kurangi">−</button><input class="inp" style="width:64px;text-align:center" inputmode="numeric" data-rcvq="'+esc(it.key)+'" value="'+it.qty+'"><button class="btn sm" data-act="rcv-inc" data-id="'+esc(it.key)+'" aria-label="Tambah">+</button>'
+      +'<button class="btn sm ghost" data-act="rcv-del" data-id="'+esc(it.key)+'" aria-label="Hapus">✕</button></span></div>';}).join('')
+    :'<div class="empty"><b>Belum ada barang</b>Scan barcode untuk mulai.</div>';
+  const s=$('#rcvSum');if(s)s.textContent=n+' produk · '+num(units)+' unit'+(unk?' · '+unk+' belum terdaftar':'');
+  const b=$('#rcvSave');if(b)b.disabled=!n;
+}
+async function rcvSave(el){
+  const rows=RCV.items.map(it=>({p:scFind(it.code),qty:it.qty})).filter(r=>r.p&&r.qty>0);
+  if(!rows.length)return;
+  el.disabled=true;let done=0,units=0,fail=null;
+  for(const r of rows){
+    try{await Store.api('POST','/api/products/'+r.p.id+'/adjust',{delta:r.qty});done++;units+=r.qty;
+      RCV.items=RCV.items.filter(x=>scFind(x.code)!==r.p);}
+    catch(e){fail=e;break;}
+  }
+  try{await Store.refresh();}catch(e){}
+  if(fail){toast('Sebagian gagal ('+done+' tersimpan): '+errMsg(fail));rcvDraw();el.disabled=false;return;}
+  closeModal();toast(done+' produk, '+num(units)+' unit stok ditambahkan');
+}
+function rcvReturn(){if(RCV.returning){RCV.returning=false;setTimeout(rcvOpen,0);}}
+document.addEventListener('keydown',ev=>{
+  const t=ev.target;
+  if(t&&t.id==='rcvIn'&&ev.key==='Enter'&&!ev.defaultPrevented){ev.preventDefault();const v=t.value.trim();t.value='';if(v)rcvAdd(v);}
+});
+document.addEventListener('change',ev=>{
+  const t=ev.target;if(!t)return;
+  if(t.dataset&&t.dataset.rcvq!==undefined){const it=RCV.items.find(x=>x.key===t.dataset.rcvq);if(it){it.qty=Math.max(0,Math.trunc(Number(t.value))||0);if(!it.qty)RCV.items=RCV.items.filter(x=>x!==it);rcvDraw();}return;}
+  if(t.dataset&&t.dataset.sc){
+    const k=t.dataset.sc;
+    if(k==='on'||k==='beep')SC.cfg[k]=t.value==='1';
+    else if(k==='gap'||k==='min')SC.cfg[k]=Math.max(k==='min'?1:10,parseInt(t.value,10)||(k==='min'?4:35));
+    else if(k==='baud'){SC.cfg.serial.baud=parseInt(t.value,10)||9600;}
+    scSave();
+  }
+});
+/* --- panel pengaturan --- */
+function scanInner(){
+  const c=SC.cfg,yn=v=>'<option value="1"'+(v?' selected':'')+'>Ya</option><option value="0"'+(v?'':' selected')+'>Tidak</option>';
+  let h='<h2>Pemindai barcode</h2><p class="hint" style="margin:0">Scanner USB atau Bluetooth yang bekerja seperti keyboard langsung dikenali: tidak perlu pengaturan. Di <b>Kasir</b> scan menambah barang ke pesanan, di <b>Stok</b> scan membuka restok, di form produk scan mengisi SKU, dan di <b>Stok &gt; Terima barang</b> scan menambah stok. Barcode dicocokkan dengan kolom <b>SKU / kode</b> produk.</p>'
+    +'<div class="fgrid"><label class="f">Pemindai aktif<select class="inp" data-sc="on">'+yn(c.on)+'</select></label><label class="f">Bunyi bip<select class="inp" data-sc="beep">'+yn(c.beep)+'</select></label>'
+    +'<label class="f">Kecepatan scanner<select class="inp" data-sc="gap"><option value="35"'+(c.gap<=35?' selected':'')+'>Normal (scanner kabel)</option><option value="80"'+(c.gap>35&&c.gap<=80?' selected':'')+'>Lambat (Bluetooth)</option><option value="150"'+(c.gap>80?' selected':'')+'>Sangat lambat</option></select></label>'
+    +'<label class="f">Panjang kode minimal<input class="inp" inputmode="numeric" data-sc="min" value="'+c.min+'"></label></div>'
+    +'<label class="f">Tes pemindai<input id="scanTest" class="inp" placeholder="Klik di sini lalu scan sebuah barang"></label><p class="hint" id="scanLast" style="margin:0">'+(SC.last?'Terbaca: <b class="mono">'+esc(SC.last.code)+'</b> ('+esc(SC.last.src)+')':'Belum ada scan.')+'</p>';
+  if(window.KasirDesktop&&navigator.serial){
+    const s=c.serial;
+    h+='<div class="fgrid"><label class="f">Scanner serial / COM (opsional)<select class="inp" data-sc="baud">'+[9600,19200,38400,57600,115200].map(b=>'<option value="'+b+'"'+(s.baud===b?' selected':'')+'>'+b+' baud</option>').join('')+'</select></label></div>'
+      +'<p class="hint" style="margin:0">Untuk scanner mode serial (RS-232 / USB virtual COM). Status: <b id="scanSerialState">'+(s.id?esc(s.name)+(SC.serialState?' · '+SC.serialState:''):'belum dipilih')+'</b></p>'
+      +'<div class="actions"><button class="btn" data-act="sc-serial">'+(s.id?'Ganti port':'Pilih port')+'</button>'+(s.id?'<button class="btn ghost" data-act="sc-serial-off">Putuskan</button>':'')+'</div>';
+  }
+  if(scCamOK())h+='<div class="actions"><button class="btn" data-act="scan-cam">Coba kamera</button></div>';
+  return h;
+}
+function scanPanel(){return '<div class="panel form" id="scanBox">'+scanInner()+'</div>';}
+
+/* ketik SKU lalu Enter di kolom cari Kasir: langsung masuk pesanan */
+document.addEventListener('keydown',ev=>{
+  const t=ev.target;
+  if(ev.key==='Enter'&&!ev.defaultPrevented&&t&&t.id==='q'&&S.view==='pos'&&can('sell')){
+    const p=scFind(t.value);if(!p)return;
+    ev.preventDefault();S.q='';addToCart(p.id);scBeep(true);toast('+1 '+p.name);
+  }
+});
+setTimeout(scSerialAuto,1500);
 
 /* ---------- ekspor dan impor selektif (tampilan) ---------- */
 const SEL={kind:'export',kinds:[],tab:'products',data:{products:[],sales:[]},sel:{products:new Set(),sales:new Set()},q:{products:'',sales:''},
